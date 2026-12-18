@@ -37,7 +37,7 @@ Live capture:
 sniffer.py                     the analyser
 sample/make_sample_pcap.py     builds the synthetic capture
 sample/sample_traffic.pcap     the capture it builds (committed, 23 packets)
-tests/test_sniffer.py          15 tests
+tests/test_sniffer.py          17 tests
 ```
 
 ## Quick start
@@ -125,6 +125,9 @@ touches ports 21, 23 and 25 must not be reported as FTP, Telnet or SMTP traffic.
 
 ## Limits, stated plainly
 
+- On Windows, outgoing packets are often captured before the network card fills
+  in the IPv4 checksum (checksum offloading). Live mode recognises this machine's
+  own addresses and reports those separately instead of calling them corrupt.
 - Reads classic `.pcap` only. `.pcapng` is rejected with a clear message.
 - No IP reassembly, no TCP stream reassembly, no VLAN tags, no IPv6 headers.
 - On Windows, a Wi-Fi adapter may hide some frames depending on the driver;

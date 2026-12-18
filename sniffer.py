@@ -259,7 +259,12 @@ def parse_frame(frame):
 class Analyzer:
     """Collects counters as packets stream past, then reports on them."""
 
-    def __init__(self):
+    def __init__(self, local_ips=None):
+        # Addresses of this machine. Outgoing packets from them are often
+        # captured before the network card fills in the checksum
+        # (checksum offloading), so they are not counted as corruption.
+        self.local_ips = set(local_ips or ())
+        self.offloaded_checksums = 0
         self.packet_count = 0
         self.byte_count = 0
         self.protocols = Counter()
@@ -292,7 +297,10 @@ class Analyzer:
         self.src_ips[ip["src"]] += 1
         self.dst_ips[ip["dst"]] += 1
         if not ip["checksum_ok"]:
-            self.checksum_errors += 1
+            if ip["src"] in self.local_ips:
+                self.offloaded_checksums += 1
+            else:
+                self.checksum_errors += 1
 
         l4 = packet["l4"]
         if l4 is None:
@@ -341,6 +349,13 @@ class Analyzer:
                 "hand-crafted frame." % self.checksum_errors
             )
 
+        if self.offloaded_checksums:
+            out.append(
+                "%d outgoing packet(s) from this machine had no valid checksum yet - "
+                "checksum offloading on the network card, not corruption."
+                % self.offloaded_checksums
+            )
+
         if not out:
             out.append("No cleartext protocols, scan patterns or checksum errors seen.")
         return out
@@ -361,8 +376,34 @@ class Analyzer:
             "top_destination_ports": self.dst_ports.most_common(5),
             "cleartext_services": dict(self.cleartext_hits),
             "checksum_errors": self.checksum_errors,
+            "offloaded_checksums": self.offloaded_checksums,
             "findings": self.findings(),
         }
+
+
+def local_ipv4_addresses(interface=None):
+    """Best-effort list of this machine's IPv4 addresses (no packets are sent)."""
+    found = set()
+    try:
+        found.update(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.0.2.1", 9))   # UDP connect only picks a route
+            found.add(probe.getsockname()[0])
+        finally:
+            probe.close()
+    except OSError:
+        pass
+    try:
+        from scapy.all import get_if_addr, conf
+        found.add(get_if_addr(interface or conf.iface))
+    except Exception:
+        pass
+    found.discard("0.0.0.0")
+    return found
 
 
 PAYLOAD_PREVIEW_BYTES = 48
@@ -528,7 +569,9 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="print the summary as JSON")
     args = parser.parse_args(argv)
 
-    analyzer = Analyzer()
+    analyzer = Analyzer(
+        local_ips=local_ipv4_addresses(args.live or None) if args.live is not None else None
+    )
     saved = []
     try:
         frames = (

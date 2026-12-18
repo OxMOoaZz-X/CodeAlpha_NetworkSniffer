@@ -121,5 +121,26 @@ class PayloadAndSaveTests(unittest.TestCase):
         self.assertEqual([f for _, f in back], [f for _, f in self.records])
 
 
+class OffloadTests(unittest.TestCase):
+    def test_local_bad_checksum_is_offload_not_corruption(self):
+        records = make_sample_pcap.build_packets()
+        bad = [f for _, f in records if not sniffer.parse_frame(f).get("ip", {"checksum_ok": True})["checksum_ok"]]
+        self.assertTrue(bad)
+        src = sniffer.parse_frame(bad[0])["ip"]["src"]
+        a = sniffer.Analyzer(local_ips={src})
+        for ts, f in records:
+            a.add(ts, f)
+        self.assertEqual(a.checksum_errors, 0)
+        self.assertEqual(a.offloaded_checksums, len(bad))
+        self.assertTrue(any("offloading" in line for line in a.findings()))
+
+    def test_remote_bad_checksum_still_reported(self):
+        a = sniffer.Analyzer(local_ips={"198.51.100.250"})
+        for ts, f in make_sample_pcap.build_packets():
+            a.add(ts, f)
+        self.assertEqual(a.checksum_errors, 1)
+        self.assertEqual(a.offloaded_checksums, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
